@@ -196,7 +196,12 @@ Disable and remove the dedicated administrator Samba account and share:
 sudo sftpctl admin-share disable
 ```
 
-Guest accounts and data remain intact.
+Guest accounts and data remain intact. On success, sftpctl confirms that both the dedicated Linux account and Samba account were removed. If it reports incomplete cleanup, the share is already disabled but you should inspect the remaining account before manually removing anything:
+
+```bash
+getent passwd YOUR_ADMIN_SHARE_USER
+pdbedit -L 2>/dev/null | grep '^YOUR_ADMIN_SHARE_USER:'
+```
 
 ## Move or archive files before deleting a guest
 
