@@ -1,0 +1,15 @@
+$ sudo sftpctl init
+Guest SFTP Port: 2222
+Initialized guest SFTP on port 2222. Existing SSH ports were not changed.
+
+$ sudo sftpctl add
+Username: alice
+Password:
+Confirm Password:
+Friend IPv4 Address: 198.51.100.24
+Guest created
+Connection: sftp -P 2222 alice@203.0.113.10
+
+$ sudo sftpctl list
+USERNAME           ALLOWED_IP       STATUS         PORT    FOLDER                   CREATED
+alice              198.51.100.24   healthy        2222    /sftp/alice              2026-07-24T00:00:00Z

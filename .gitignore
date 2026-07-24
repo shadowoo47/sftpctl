@@ -1,0 +1,8 @@
+# Local test and package artifacts
+dist/
+*.deb
+*.log
+
+# Editor files
+.idea/
+.vscode/
