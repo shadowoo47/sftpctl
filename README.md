@@ -1,30 +1,21 @@
 # sftpctl
 
-`sftpctl` is a security-first Linux CLI for creating and managing restricted SFTP guest accounts. It is designed for Debian 13 and should work on current Debian/Ubuntu-derived systems with systemd, OpenSSH, and the standard shadow utilities.
+`sftpctl` is a security-first CLI for managing restricted SFTP guest accounts on Debian 13 and compatible Debian/Ubuntu systems. It creates one chrooted SFTP area per guest, with no shell, terminal, forwarding, or visibility into other guests.
 
-It deliberately treats a guest account as a narrowly scoped file-transfer identity: no shell, no terminal, no port forwarding, no X11, and a chroot that exposes only that guest's upload area.
+> Keep an existing SSH session or physical console open while changing SSH settings. Test on a non-production host first.
 
-> **Important:** Test this on a non-production host first. Changes to SSH/PAM should always be made with console access or an existing SSH session available.
+## What it manages
 
-## Features
+- A separate, configurable SFTP guest listener. Your existing administrator SSH port is never edited.
+- Strict guest accounts: `internal-sftp`, chroot, no TTY, no shell, no forwarding, and one allowed IPv4 address per guest.
+- Private guest Samba shares when Samba is installed.
+- An optional private administrator Samba share for browsing every guest upload folder in Windows File Explorer or a trusted CasaOS file manager.
+- A configurable guest-account limit (default: `4`).
+- Transactional OpenSSH, PAM, UFW, and Samba changes with validation and rollback.
 
-- Permanent, dedicated guest SFTP port; existing administrator SSH ports are never edited.
-- Interactive account creation with strict username, password, and IPv4 validation.
-- Per-guest PAM source-address policy: a guest may authenticate only from its configured IPv4 address.
-- Root-owned chroot directories and `internal-sftp` with no interactive shell or forwarding.
-- Transactional SSH/PAM/Samba updates: validate with `sshd -t`, reload, and restore managed files when validation or reload fails.
-- Optional UFW opening and optional Samba share creation; missing optional software is reported rather than treated as fatal.
-- Auditing, health checks, JSON export, status, and diagnostics.
+Passwords are never printed, logged, or embedded in connection URLs.
 
-## Security model
-
-Each guest has a system account with `/usr/sbin/nologin`. Its chroot is `/sftp/<user>`, root-owned and mode `0755`; the writable directory is `/sftp/<user>/upload`, owned by that guest. OpenSSH uses `internal-sftp` on the guest listener only. A managed `pam_access` rule allows that account only from its configured IPv4 address and rejects it from all others.
-
-Passwords are read without echo, passed through stdin to `chpasswd`/`smbpasswd`, never logged, and never placed on a command line. Metadata is mode `0600` under `/etc/sftpctl`.
-
-## Installation
-
-On a fresh Debian 13 host:
+## Install
 
 ```bash
 git clone --branch shadow https://github.com/shadowoo47/sftpctl.git
@@ -35,66 +26,264 @@ sudo sftpctl doctor
 sudo sftpctl init
 ```
 
-The installer installs `openssh-server` and `passwd`. Install `ufw` if you want automatic firewall management. Install Samba if you want per-user private shares. The installer does not install or enable Samba.
+The installer requires Debian-family `apt`, OpenSSH, and `passwd`. Install UFW for automatic firewall rules. Install Samba for private guest and administrator file shares.
 
-## Quick start
+## Placeholder convention
+
+The examples use placeholders such as `<4444>`, `<Nasa>`, and `<4>`. Replace the whole placeholder—including `<` and `>`—with your actual value before running a command. Guest usernames themselves must be lowercase, so `<Nasa>` is a documentation label; use a valid real username such as `nasa` on the server.
+
+## First-time initialization
 
 ```text
 $ sudo sftpctl init
-Guest SFTP Port: 2222
-Initialized guest SFTP on port 2222. Existing SSH ports were not changed.
+Guest SFTP Port: <4444>
+Initialized guest SFTP on port <4444>. Existing SSH ports were not changed.
+```
 
-$ sudo sftpctl add
-Username: alice
+Confirm the host is healthy:
+
+```bash
+sudo sftpctl verify
+sudo sftpctl status
+```
+
+## Guest port management
+
+Show the current guest listener:
+
+```bash
+sudo sftpctl port show
+```
+
+Change it safely:
+
+```bash
+sudo sftpctl port set <4444>
+```
+
+`sftpctl` opens the new managed UFW rule, validates the generated SSH configuration with `sshd -t`, reloads SSH, then removes the old managed UFW rule. If the change fails, it restores the prior configuration and firewall state. It never changes your normal administrator SSH port.
+
+Disable only the guest listener and its managed firewall rule:
+
+```bash
+sudo sftpctl port remove
+```
+
+This preserves all guest accounts and all `/sftp` files. Re-enable guest access later with `sftpctl port set <4444>`.
+
+## Guest limit
+
+The default maximum is `<4>` guests. View usage:
+
+```bash
+sudo sftpctl limits show
+```
+
+Set a new maximum:
+
+```bash
+sudo sftpctl limits set-max-guests <4>
+```
+
+The command rejects zero, invalid values, and values lower than the current guest count. It does not remove existing accounts.
+
+## Add a guest
+
+```bash
+sudo sftpctl add
+```
+
+Example interaction:
+
+```text
+Username: nasa
 Password:
 Confirm Password:
 Friend IPv4 Address: 198.51.100.24
-Guest created
-Connection: sftp -P 2222 alice@203.0.113.10
 ```
 
-If the detected address is private, use the server's public address in the connection command.
+The created guest has:
+
+```text
+Chroot:     /sftp/nasa
+Upload:     /sftp/nasa/upload
+SFTP port:  <4444>
+SFTP login: sftp -P <4444> nasa@YOUR_SERVER_IP
+Samba:      \\YOUR_SERVER_IP\nasa
+```
+
+Only the configured friend IPv4 address can authenticate. The guest starts in `/upload` and cannot browse outside their chroot. Give the password through a secure channel; do not place it in a URL, chat, screenshot, or command history.
+
+### SFTP client example
+
+```bash
+sftp -P <4444> nasa@YOUR_SERVER_IP
+```
+
+At the SFTP prompt:
+
+```text
+sftp> put hello.txt
+sftp> ls
+sftp> get hello.txt
+sftp> exit
+```
+
+### Windows File Explorer / Samba example
+
+In File Explorer, enter:
+
+```text
+\\YOUR_SERVER_IP\nasa
+```
+
+Use the guest username and password. The guest sees only their own upload directory. If a firewall is active, Samba also needs its normal SMB access allowed; sftpctl manages only its private share definition, not unrelated host firewall policy.
+
+## View guests and files
+
+```bash
+sudo sftpctl list
+sudo sftpctl show nasa
+sudo sftpctl logs nasa
+sudo sftpctl status
+```
+
+On the host, root can inspect current guest files:
+
+```bash
+sudo find /sftp/nasa/upload -type f -printf '%TY-%Tm-%Td %TH:%TM  %10s bytes  %p\n' | sort
+sudo find /sftp/nasa/upload -type f | wc -l
+sudo du -sh /sftp/nasa/upload
+sudo less /sftp/nasa/upload/hello.txt
+```
+
+The audit log records sftpctl administration actions. It does not claim to be a full per-file upload/download audit trail.
+
+## Administrator-only file-management share
+
+If Samba is installed, create a separate Samba-only administrator account and a private share:
+
+```bash
+sudo sftpctl admin-share enable
+```
+
+The command asks for a dedicated admin username and password. It creates the hidden `sftpctl-admin` share, limited to that account, and grants it access to guest upload folders. It does **not** use root credentials, does **not** create a public share, and does not alter existing CasaOS shares outside the marked sftpctl block.
+
+Check it:
+
+```bash
+sudo sftpctl admin-share show
+sudo sftpctl verify
+```
+
+Connect from Windows File Explorer or a trusted CasaOS file manager:
+
+```text
+\\YOUR_SERVER_IP\sftpctl-admin
+```
+
+You can browse paths such as:
+
+```text
+nasa/upload/hello.txt
+```
+
+This account can copy, move, archive, and delete guest files. Guests cannot browse this share. Never add `/sftp` to a CasaOS/Samba share with `guest ok = yes`.
+
+Disable and remove the dedicated administrator Samba account and share:
+
+```bash
+sudo sftpctl admin-share disable
+```
+
+Guest accounts and data remain intact.
+
+## Move or archive files before deleting a guest
+
+To preserve a guest’s files, copy them to a root-only archive before removal:
+
+```bash
+sudo install -d -m 0700 /root/guest-backups/nasa
+sudo cp -a /sftp/nasa/upload/. /root/guest-backups/nasa/
+sudo find /root/guest-backups/nasa -type f | wc -l
+```
+
+To give the recovered files to a normal administrator, copy them into that administrator’s home directory and change ownership:
+
+```bash
+sudo install -d -m 0700 /home/YOUR_ADMIN_USER/nasa-files
+sudo cp -a /sftp/nasa/upload/. /home/YOUR_ADMIN_USER/nasa-files/
+sudo chown -R YOUR_ADMIN_USER:YOUR_ADMIN_USER /home/YOUR_ADMIN_USER/nasa-files
+```
+
+## Delete guest files only
+
+To delete only the stored files while leaving the guest account, SFTP access, and empty upload folder in place:
+
+```bash
+sudo find /sftp/nasa/upload -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+```
+
+Review the path carefully before running this destructive command.
+
+## Delete a guest and all data
+
+```bash
+sudo sftpctl remove nasa
+```
+
+This permanently removes the Linux guest account, private Samba share, sftpctl metadata, `/sftp/nasa`, and every file under it. Do not use `userdel nasa` directly; that would leave managed SSH/Samba configuration behind.
+
+To remove all managed guests one by one:
+
+```bash
+for file in /etc/sftpctl/users/*.env; do
+  [ -f "$file" ] || continue
+  . "$file"
+  sudo sftpctl remove "$USERNAME"
+done
+```
+
+The guest listener and global sftpctl configuration stay available for future guests.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `sudo sftpctl init` | Configure a one-time guest listener and firewall rule. |
-| `sudo sftpctl add` | Interactively add a restricted guest. |
-| `sudo sftpctl remove alice` | Remove a managed guest, share, metadata, and directory. |
-| `sudo sftpctl list` | List all managed guests. |
-| `sudo sftpctl show alice` | Show a guest's recorded details. |
-| `sudo sftpctl verify` | Validate SSH, chroots, UFW, and Samba. |
-| `sudo sftpctl status` | Summarize service health. |
-| `sudo sftpctl logs [alice]` | Read the audit trail. |
-| `sudo sftpctl doctor` | Check required and optional host dependencies. |
-| `sudo sftpctl export` | Emit guest metadata as JSON. |
-
-The guest directory name is always the username. Usernames must begin with lowercase ASCII and otherwise contain only lowercase letters, digits, `_`, and `-`; file-like, hidden, existing, reserved, or protected names are rejected.
-
-## Samba / CasaOS
-
-If both Samba configuration and its validation tool are present, sftpctl appends a marked managed section to `smb.conf`. Each private, non-browseable share points to the guest's `upload` directory and is restricted to the matching system user. CasaOS installations using Samba remain intact because sftpctl only changes its own marked section. If Samba is absent, SFTP setup continues normally.
+| `sftpctl init` | Initialize the guest listener and managed configuration. |
+| `sftpctl add` | Interactively add a restricted guest. |
+| `sftpctl remove <user>` | Permanently remove one guest and all their files. |
+| `sftpctl list` / `show <user>` | List or inspect guests. |
+| `sftpctl port show` | Show the guest listener state. |
+| `sftpctl port set <port>` | Safely change or enable the guest listener. |
+| `sftpctl port remove` | Disable only the guest listener and managed UFW rule. |
+| `sftpctl limits show` | Show guest usage and the configured maximum. |
+| `sftpctl limits set-max-guests <number>` | Set the guest limit. |
+| `sftpctl admin-share show` | Show administrator-share state. |
+| `sftpctl admin-share enable` | Create a private administrator file-management share. |
+| `sftpctl admin-share disable` | Remove that private administrator share/account. |
+| `sftpctl verify` | Validate SSH, folders, limits, UFW, Samba, and admin-share state. |
+| `sftpctl status` | Summarize operational health. |
+| `sftpctl logs [user]` | Read the administrative audit trail. |
+| `sftpctl export` | Export guest metadata as JSON without passwords. |
 
 ## Troubleshooting
 
 - Run `sudo sftpctl doctor` before initialization.
-- Run `sudo sftpctl verify` after upgrades or manual SSH changes.
-- Keep an existing SSH connection or console session while making any SSH changes.
-- If UFW is not installed, open the chosen TCP port with your firewall tooling.
-- `sftpctl` does not discover a public address through an external web service; use your known public address when the local routing address is private.
-
-## FAQ
-
-**Does it change my normal SSH port?** No. It adds a separate `Port` line in a dedicated OpenSSH drop-in.
-
-**Can guests get a shell?** No. The account shell is `nologin`, and the guest listener forces `internal-sftp` with no TTY or forwarding.
-
-**Can I change the guest port later?** Not through the CLI. The port is deliberately permanent after `init`; a documented migration should be done during a maintenance window.
+- Run `sudo sftpctl verify` after upgrades or manual SSH/Samba changes.
+- Keep an SSH session or console open during port changes.
+- If UFW is absent, open the guest TCP port through your own firewall policy.
+- If Samba is absent, SFTP continues to work and sftpctl skips Samba integration.
+- A private local IP detected by the host is not necessarily the public address a remote guest must use.
 
 ## Development
 
-Run `make lint` for shell syntax checks and `make test` for validator tests. The tests do not invoke privileged host-changing commands.
+```bash
+make lint
+make test
+```
+
+The test suite checks portable validation logic without changing host SSH, PAM, UFW, users, or Samba.
 
 ## License
 
