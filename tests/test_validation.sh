@@ -45,7 +45,11 @@ assert_bad valid_password '💥notascii'
 assert_ok protected root
 assert_ok protected shadownu
 assert_bad protected alice
-
+assert_contains() { [[ $1 == *"$2"* ]]; }
+assert_ok assert_contains "$(usage)" 'Getting started:'
+assert_ok assert_contains "$(usage port)" 'guest SFTP port'
+assert_ok assert_contains "$(usage limits)" 'configured maximum'
+assert_ok assert_contains "$(usage admin-share)" 'Samba administrator share'
 mkdir -p "$USERS_DIR" "$STATE_DIR" "$(dirname "$SAMBA_CONF")"
 printf 'GUEST_PORT=4444\nGUEST_PORT_ENABLED=1\nMAX_GUESTS=4\nADMIN_SHARE_ENABLED=0\nADMIN_SHARE_USER=\nINITIALIZED_AT=2026-01-01T00:00:00Z\n' >"$CONFIG_FILE"
 printf 'USERNAME=nasa\nFRIEND_IP=198.51.100.24\nCREATED_AT=2026-01-01T00:00:00Z\n' >"$USERS_DIR/nasa.env"

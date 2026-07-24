@@ -251,6 +251,18 @@ done
 
 The guest listener and global sftpctl configuration stay available for future guests.
 
+## Built-in help
+
+Use the readable command guide at any time:
+
+```bash
+sudo sftpctl help
+sudo sftpctl help port
+sudo sftpctl help limits
+sudo sftpctl help admin-share
+```
+
+The general guide explains the normal workflow, while topic help explains safe port changes, guest limits, and the private administrator Samba share.
 ## Commands
 
 | Command | Purpose |
