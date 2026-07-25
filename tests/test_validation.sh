@@ -104,6 +104,11 @@ APPLY_CONFIG_RESULT=0
 
 ADMIN_SHARE_ENABLED=1
 ADMIN_SHARE_USER=sftpadmin
+assert_ok assert_contains "$(declare -f admin_group_access)" 'setfacl -R -m g:sftpctl-admins:rwX,m::rwX'
+assert_ok assert_contains "$(declare -f cmd_admin_share)" 'Admin-share permissions repaired for all guest upload folders'
+GUEST_PORT_ENABLED=1
+render_ssh "$TEST_ROOT/rendered-ssh-admin.conf"
+assert_ok grep -q 'ForceCommand internal-sftp -u 0007 -d /upload' "$TEST_ROOT/rendered-ssh-admin.conf"
 render_samba "$TEST_ROOT/rendered-smb.conf"
 assert_ok grep -q '^\[sftpctl-admin\]$' "$TEST_ROOT/rendered-smb.conf"
 assert_ok grep -q '^   valid users = sftpadmin$' "$TEST_ROOT/rendered-smb.conf"

@@ -176,6 +176,15 @@ sudo sftpctl admin-share show
 sudo sftpctl verify
 ```
 
+If the admin share was enabled before this version, repair every existing guest folder after installing the `acl` package:
+
+```bash
+sudo apt install acl
+sudo sftpctl admin-share repair
+```
+
+The repair command adds administrator read/write ACLs to existing files and default ACLs for future uploads. It does not change the guest file owner.
+
 Connect from Windows File Explorer or a trusted CasaOS file manager:
 
 ```text
@@ -278,6 +287,7 @@ The general guide explains the normal workflow, while topic help explains safe p
 | `sftpctl limits set-max-guests <number>` | Set the guest limit. |
 | `sftpctl admin-share show` | Show administrator-share state. |
 | `sftpctl admin-share enable` | Create a private administrator file-management share. |
+| `sftpctl admin-share repair` | Repair administrator access to all guest upload folders. |
 | `sftpctl admin-share disable` | Remove that private administrator share/account. |
 | `sftpctl verify` | Validate SSH, folders, limits, UFW, Samba, and admin-share state. |
 | `sftpctl status` | Summarize operational health. |
