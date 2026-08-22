@@ -120,4 +120,100 @@ assert_bad grep -q '^Port ' "$TEST_ROOT/rendered-ssh.conf"
 assert_bad grep -q '^Match User ' "$TEST_ROOT/rendered-ssh.conf"
 assert_ok grep -qx 'Match all' "$TEST_ROOT/rendered-ssh.conf"
 
+# v0.2.0 metadata remains optional for v0.1.0 guests.
+assert_eq "$(_days_until 2099-01-01 | tr -d '\n')" "$(_days_until 2099-01-01)"
+assert_bad valid_expiry_date 2026-02-30
+assert_ok valid_expiry_date 2028-02-29
+assert_bad valid_quota 0
+assert_ok valid_quota 001
+assert_ok grep -q '^DISK_QUOTA_MB=$' <(write_guest_metadata /dev/stdout nasa 198.51.100.24 2026-01-01T00:00:00Z '' '')
+
+GUEST_PORT_ENABLED=1
+APPLY_CONFIG_RESULT=0
+cmd_update_ip nasa 198.51.100.25 >/dev/null
+assert_ok grep -q '^FRIEND_IP=198.51.100.25$' "$USERS_DIR/nasa.env"
+assert_ok assert_contains "$(cmd_show nasa)" 'Disk Quota: unlimited'
+assert_ok assert_contains "$(cmd_show nasa)" 'Expires: never'
+assert_ok assert_contains "$(cmd_export)" '"username":"nasa"'
+assert_bad valid_ipv4 999.1.1.1
+
+# Quota checker audits threshold crossings and ignores guests without a quota.
+printf 'USERNAME=quota\nFRIEND_IP=198.51.100.26\nCREATED_AT=2026-01-01T00:00:00Z\nDISK_QUOTA_MB=100\nEXPIRES_AT=\n' >"$USERS_DIR/quota.env"
+mkdir -p "$SFTP_ROOT/quota/upload"
+QUOTA_AUDIT=''
+audit() { QUOTA_AUDIT+="$1:$2:$3:$4 "; }
+du() { printf '95\t%s\n' "$2"; }
+cmd_quota_check >/dev/null 2>&1
+assert_ok assert_contains "$QUOTA_AUDIT" 'quota-warn:quota:warn:used=95MB limit=100MB'
+unset -f du
+
+# Archive metadata is parsed as data, never sourced as shell code.
+META_FILE="$TEST_ROOT/meta.env"
+write_guest_metadata "$META_FILE" luna 198.51.100.27 2026-01-01T00:00:00Z 100 2028-01-01
+assert_ok read_backup_metadata "$META_FILE"
+assert_eq "$USERNAME" luna
+printf 'USERNAME=luna\nUSERNAME=duplicate\n' >"$META_FILE"
+assert_bad read_backup_metadata "$META_FILE"
+
+# Backup creates the documented members and rejects a missing destination.
+mkdir -p "$SFTP_ROOT/nasa/upload" "$TEST_ROOT/backups"
+printf 'hello\n' >"$SFTP_ROOT/nasa/upload/hello.txt"
+audit() { :; }
+cmd_backup nasa "$TEST_ROOT/backups" >/dev/null
+BACKUP_FILE=$(find "$TEST_ROOT/backups" -name 'nasa-*.tar.gz' -print -quit)
+assert_ok test -n "$BACKUP_FILE"
+tar -tzf "$BACKUP_FILE" >/dev/null
+pass=$((pass+1))
+if (cmd_backup nasa "$TEST_ROOT/no-such-dir" >/dev/null 2>&1); then
+  echo 'expected backup to reject missing destination' >&2
+  exit 1
+fi
+pass=$((pass+1))
+
+# Restore a trusted-format archive in the isolated filesystem using host-operation doubles.
+RESTORE_SRC="$TEST_ROOT/restore-src"
+mkdir -p "$RESTORE_SRC/upload"
+write_guest_metadata "$RESTORE_SRC/meta.env" luna 198.51.100.27 2026-01-01T00:00:00Z '' ''
+printf 'restored\n' >"$RESTORE_SRC/upload/file.txt"
+tar -czf "$TEST_ROOT/luna.tar.gz" -C "$RESTORE_SRC" meta.env upload
+getent() { return 1; }
+useradd() { :; }
+userdel() { :; }
+mkdir() { command mkdir -p "${!#}"; }
+chown() { :; }
+chmod() { :; }
+chpasswd() { cat >/dev/null; }
+has() { return 1; }
+apply_config() { return 0; }
+server_ip() { printf '127.0.0.1'; }
+read() {
+  [[ $* == *-s* ]] || { builtin read "$@"; return; }
+  local name=${!#}
+  printf -v "$name" '%s' 'long-enough'
+}
+cmd_restore luna "$TEST_ROOT/luna.tar.gz" >/dev/null
+assert_ok test -f "$SFTP_ROOT/luna/upload/file.txt"
+assert_ok grep -q '^USERNAME=luna$' "$USERS_DIR/luna.env"
+if (cmd_restore luna "$TEST_ROOT/luna.tar.gz" >/dev/null 2>&1); then
+  echo 'expected restore to reject an existing user' >&2
+  exit 1
+fi
+pass=$((pass+1))
+
+# Password rotation and expiry use the same isolated host-operation doubles.
+getent() { return 0; }
+cmd_passwd luna >/dev/null
+assert_ok grep -q '^USERNAME=luna$' "$USERS_DIR/luna.env"
+has() { [[ $1 == chage ]]; }
+chage() { :; }
+cmd_set_expiry luna 2028-01-01 >/dev/null
+assert_ok grep -q '^EXPIRES_AT=2028-01-01$' "$USERS_DIR/luna.env"
+cmd_set_expiry luna never >/dev/null
+assert_ok grep -q '^EXPIRES_AT=$' "$USERS_DIR/luna.env"
+if (cmd_set_expiry luna 2026-02-30 >/dev/null 2>&1); then
+  echo 'expected invalid expiry date to be rejected' >&2
+  exit 1
+fi
+pass=$((pass+1))
+
 echo "ok - $pass validation assertions"

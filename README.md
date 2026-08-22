@@ -11,6 +11,33 @@
 - Private guest Samba shares when Samba is installed.
 - An optional private administrator Samba share for browsing every guest upload folder in Windows File Explorer or a trusted CasaOS file manager.
 - A configurable guest-account limit (default: `4`).
+
+## New in 0.2.0
+
+Update a guest's allowed address without changing their files or password:
+
+```bash
+sudo sftpctl update-ip nasa 198.51.100.25
+```
+
+Rotate a password, set an optional expiry, or clear it:
+
+```bash
+sudo sftpctl passwd nasa
+sudo sftpctl set-expiry nasa 2026-12-31
+sudo sftpctl set-expiry nasa never
+```
+
+New guests can optionally receive a soft disk quota and expiry during `sftpctl add`. Quota checks run hourly, record warnings in the audit log at 90% and 100%, and never delete files or disconnect a guest.
+
+Create and restore a guest archive. Archives contain the upload folder and metadata only; passwords are never included and restore prompts for a new one.
+
+```bash
+sudo sftpctl backup nasa /root/backups
+sudo sftpctl restore nasa /root/backups/nasa-20260822-120000.tar.gz
+```
+
+Restore accepts only the archive structure written by sftpctl and rejects unsafe paths, links, and malformed metadata.
 - Transactional OpenSSH, PAM, UFW, and Samba changes with validation and rollback.
 
 Passwords are never printed, logged, or embedded in connection URLs.
@@ -280,6 +307,11 @@ The general guide explains the normal workflow, while topic help explains safe p
 | `sftpctl add` | Interactively add a restricted guest. |
 | `sftpctl remove <user>` | Permanently remove one guest and all their files. |
 | `sftpctl list` / `show <user>` | List or inspect guests. |
+| `sftpctl update-ip <user> <ip>` | Safely change a guest's permitted IPv4 address. |
+| `sftpctl passwd <user>` | Rotate a guest's Linux and optional Samba password. |
+| `sftpctl set-expiry <user> <date\|never>` | Set or clear OS-level account expiry. |
+| `sftpctl backup <user> [dir]` | Archive a guest's upload data and metadata. |
+| `sftpctl restore <user> <file>` | Restore a validated archive with a new password. |
 | `sftpctl port show` | Show the guest listener state. |
 | `sftpctl port set <port>` | Safely change or enable the guest listener. |
 | `sftpctl port remove` | Disable only the guest listener and managed UFW rule. |
