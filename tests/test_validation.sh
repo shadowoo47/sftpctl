@@ -8,7 +8,8 @@ export SFTPCTL_CONFIG_DIR="$TEST_ROOT/etc"
 export SFTPCTL_STATE_DIR="$TEST_ROOT/state"
 export SFTPCTL_LOG_DIR="$TEST_ROOT/log"
 export SFTPCTL_SFTP_ROOT="$TEST_ROOT/sftp"
-export SFTPCTL_SSH_DROPIN="$TEST_ROOT/ssh/99-sftpctl.conf"
+export SFTPCTL_SSHD_CONFIG="$TEST_ROOT/ssh/sshd_config"
+export SFTPCTL_SSH_DROPIN="$TEST_ROOT/ssh/sshd_config.d/99-sftpctl.conf"
 export SFTPCTL_PAM_SSHD="$TEST_ROOT/pam/sshd"
 export SFTPCTL_ACCESS_CONF="$TEST_ROOT/security/access.conf"
 export SFTPCTL_SAMBA_CONF="$TEST_ROOT/samba/smb.conf"
@@ -50,7 +51,8 @@ assert_ok assert_contains "$(usage)" 'Getting started:'
 assert_ok assert_contains "$(usage port)" 'guest SFTP port'
 assert_ok assert_contains "$(usage limits)" 'configured maximum'
 assert_ok assert_contains "$(usage admin-share)" 'Samba administrator share'
-mkdir -p "$USERS_DIR" "$STATE_DIR" "$(dirname "$SAMBA_CONF")"
+mkdir -p "$USERS_DIR" "$STATE_DIR" "$(dirname "$SAMBA_CONF")" "$(dirname "$SSHD_CONFIG")" "$(dirname "$SSH_DROPIN")"
+printf '# Port 22 is implied by OpenSSH.\n' >"$SSHD_CONFIG"
 printf 'GUEST_PORT=4444\nGUEST_PORT_ENABLED=1\nMAX_GUESTS=4\nADMIN_SHARE_ENABLED=0\nADMIN_SHARE_USER=\nINITIALIZED_AT=2026-01-01T00:00:00Z\n' >"$CONFIG_FILE"
 printf 'USERNAME=nasa\nFRIEND_IP=198.51.100.24\nCREATED_AT=2026-01-01T00:00:00Z\n' >"$USERS_DIR/nasa.env"
 printf '[global]\n' >"$SAMBA_CONF"
@@ -106,19 +108,60 @@ ADMIN_SHARE_ENABLED=1
 ADMIN_SHARE_USER=sftpadmin
 assert_ok assert_contains "$(declare -f admin_group_access)" 'setfacl -R -m g:sftpctl-admins:rwX,m::rwX'
 assert_ok assert_contains "$(declare -f cmd_admin_share)" 'Admin-share permissions repaired for all guest upload folders'
+GUEST_PORT=4444
 GUEST_PORT_ENABLED=1
 render_ssh "$TEST_ROOT/rendered-ssh-admin.conf"
 assert_ok grep -q 'ForceCommand internal-sftp -u 0007 -d /upload' "$TEST_ROOT/rendered-ssh-admin.conf"
+assert_ok grep -qx 'Port 22' "$TEST_ROOT/rendered-ssh-admin.conf"
+assert_ok grep -qx 'Port 4444' "$TEST_ROOT/rendered-ssh-admin.conf"
 render_samba "$TEST_ROOT/rendered-smb.conf"
 assert_ok grep -q '^\[sftpctl-admin\]$' "$TEST_ROOT/rendered-smb.conf"
 assert_ok grep -q '^   valid users = sftpadmin$' "$TEST_ROOT/rendered-smb.conf"
 assert_ok grep -q '^   guest ok = no$' "$TEST_ROOT/rendered-smb.conf"
 
+printf 'Port 22\nPort 2222\n' >"$SSHD_CONFIG"
+printf 'Port 2200\nPort 4444\n' >"$(dirname "$SSH_DROPIN")/10-admin.conf"
+render_ssh "$TEST_ROOT/rendered-ssh-multiple-admin.conf"
+assert_ok grep -qx 'Port 22' "$TEST_ROOT/rendered-ssh-multiple-admin.conf"
+assert_ok grep -qx 'Port 2222' "$TEST_ROOT/rendered-ssh-multiple-admin.conf"
+assert_ok grep -qx 'Port 2200' "$TEST_ROOT/rendered-ssh-multiple-admin.conf"
+assert_ok grep -qx 'Port 4444' "$TEST_ROOT/rendered-ssh-multiple-admin.conf"
+assert_eq "$(grep -cx 'Port 4444' "$TEST_ROOT/rendered-ssh-multiple-admin.conf")" 1
+
 GUEST_PORT_ENABLED=0
 render_ssh "$TEST_ROOT/rendered-ssh.conf"
-assert_bad grep -q '^Port ' "$TEST_ROOT/rendered-ssh.conf"
+assert_ok grep -qx 'Port 22' "$TEST_ROOT/rendered-ssh.conf"
+assert_ok grep -qx 'Port 2222' "$TEST_ROOT/rendered-ssh.conf"
+assert_ok grep -qx 'Port 2200' "$TEST_ROOT/rendered-ssh.conf"
+assert_bad grep -qx 'Port 4444' "$TEST_ROOT/rendered-ssh.conf"
 assert_bad grep -q '^Match User ' "$TEST_ROOT/rendered-ssh.conf"
 assert_ok grep -qx 'Match all' "$TEST_ROOT/rendered-ssh.conf"
+
+# Verification detects a missing rendered admin listener, including 22 inferred on fresh hosts.
+printf '# Port 22 is implied by OpenSSH.\n' >"$SSHD_CONFIG"
+rm -f "$(dirname "$SSH_DROPIN")/10-admin.conf"
+GUEST_PORT=4444
+GUEST_PORT_ENABLED=1
+ADMIN_SHARE_ENABLED=0
+ADMIN_SHARE_USER=''
+write_config
+mkdir -p "$SFTP_ROOT/nasa/upload"
+render_ssh "$SSH_DROPIN"
+sshd() { :; }
+has() { [[ $1 == sshd ]]; }
+stat() { printf 'root:755'; }
+assert_ok cmd_verify
+awk '$0 != "Port 22"' "$SSH_DROPIN" >"$TEST_ROOT/ssh-without-admin-port.conf"
+mv "$TEST_ROOT/ssh-without-admin-port.conf" "$SSH_DROPIN"
+if VERIFY_OUTPUT=$(cmd_verify); then
+  echo 'expected verification to fail when the admin port is missing' >&2
+  exit 1
+fi
+assert_ok grep -q 'FAIL admin port 22 missing from SSH drop-in' <<<"$VERIFY_OUTPUT"
+unset -f sshd stat
+has() { command -v "$1" >/dev/null 2>&1; }
+DOCTOR_OUTPUT=$(cmd_doctor 2>&1)
+assert_ok grep -q "sftpctl is inferring port 22; add 'Port 22' to $SSHD_CONFIG for clarity" <<<"$DOCTOR_OUTPUT"
 
 # v0.2.0 metadata remains optional for v0.1.0 guests.
 assert_eq "$(_days_until 2099-01-01 | tr -d '\n')" "$(_days_until 2099-01-01)"
